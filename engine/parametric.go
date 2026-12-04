@@ -4,6 +4,7 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 
 	"oblikovati.org/traceon/core/geom2d"
 	"oblikovati.org/traceon/core/geometry"
@@ -20,12 +21,12 @@ const (
 	lensCylinder paramLens = "cylinder" // two coaxial cylinders at 0 V and the bias voltage
 )
 
-// parseLens maps a panel string to a lens mode, falling back to host on anything unrecognised.
+// parseLens maps a dropdown label or wire string to a lens mode, falling back to host.
 func parseLens(s string) paramLens {
-	switch paramLens(s) {
-	case lensEinzel:
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case string(lensEinzel), "einzel lens":
 		return lensEinzel
-	case lensCylinder:
+	case string(lensCylinder), "two-cylinder lens", "two-cylinder":
 		return lensCylinder
 	default:
 		return lensHost

@@ -10,11 +10,6 @@ import (
 	"oblikovati.org/api/wire"
 )
 
-// sweepClientID is the client-graphics group holding the focus-vs-parameter plot. It is separate
-// from the study overlay (graphicsClientID) so a sweep leaves the last study's field + trajectories
-// in place and adds its plot alongside, and re-running the sweep replaces only the plot.
-const sweepClientID = "com.oblikovati.traceon.sweep"
-
 // minSweepSteps / maxSweepSteps bound a sweep: at least two samples define a curve, and the upper
 // cap keeps an interactive sweep (each step recomputes the model and solves a BEM matrix) bounded.
 const (
@@ -69,25 +64,35 @@ func (e *Engine) runSweep() (string, error) {
 	if params.lens != lensHost {
 		return "Traceon: parameter sweep needs host geometry (set the lens field to 'host')", nil
 	}
-	cfg, err := e.sweepConfig(params)
+	cfg, origExpr, err := e.sweepConfig(params)
 	if err != nil {
 		return "Traceon: " + err.Error(), nil
 	}
 
-	orig, err := e.api.Parameters().GetDetail(cfg.param)
-	if err != nil {
-		return "", fmt.Errorf("read parameter %q: %w", cfg.param, err)
-	}
-	defer e.restoreParam(cfg.param, orig.Expression)
+	var restoreErr error
+	defer func() {
+		restoreErr = e.restoreParam(cfg.param, origExpr)
+	}()
 
-	points, err := e.collectSweep(cfg, params)
+	points, failedSteps, err := e.collectSweep(cfg, params)
 	if err != nil {
 		return "", err
 	}
 	if err := e.pushSweepPlot(cfg, points); err != nil {
 		return "", err
 	}
-	return sweepSummary(cfg, points), nil
+	summary := sweepSummary(cfg, points)
+	if failedSteps > 0 {
+		summary += fmt.Sprintf(" (%d/%d step(s) failed)", failedSteps, cfg.steps)
+	}
+	if err := e.restoreParam(cfg.param, origExpr); err != nil {
+		restoreErr = err
+		summary += fmt.Sprintf(" [warning: failed to restore %s: %v]", cfg.param, err)
+	} else {
+		origExpr = "" // already restored
+	}
+	_ = restoreErr
+	return summary, nil
 }
 
 // defaultSweepFraction is the half-width of the default sweep range, as a fraction of the
@@ -100,24 +105,24 @@ const defaultSweepFraction = 0.5
 // to the model's sole/first user parameter; the range defaults to ±defaultSweepFraction around the
 // parameter's current value. Values are in the parameter's DISPLAY unit (what the user types and
 // sees), so each sample is set as an unambiguous unit-qualified expression.
-func (e *Engine) sweepConfig(params studyParams) (sweepConfig, error) {
+func (e *Engine) sweepConfig(params studyParams) (sweepConfig, string, error) {
 	steps := params.sweepSteps
 	if steps < minSweepSteps || steps > maxSweepSteps {
-		return sweepConfig{}, fmt.Errorf("sweep steps %d out of range [%d, %d]", steps, minSweepSteps, maxSweepSteps)
+		return sweepConfig{}, "", fmt.Errorf("sweep steps %d out of range [%d, %d]", steps, minSweepSteps, maxSweepSteps)
 	}
 	name, err := e.resolveSweepParam(params.sweepParam)
 	if err != nil {
-		return sweepConfig{}, err
+		return sweepConfig{}, "", err
 	}
 	detail, err := e.api.Parameters().GetDetail(name)
 	if err != nil {
-		return sweepConfig{}, fmt.Errorf("parameter %q not found: %w", name, err)
+		return sweepConfig{}, "", fmt.Errorf("parameter %q not found: %w", name, err)
 	}
 	start, stop, err := sweepRange(params, detail)
 	if err != nil {
-		return sweepConfig{}, err
+		return sweepConfig{}, "", err
 	}
-	return sweepConfig{param: name, unit: detail.Units, start: start, stop: stop, steps: steps}, nil
+	return sweepConfig{param: name, unit: detail.Units, start: start, stop: stop, steps: steps}, detail.Expression, nil
 }
 
 // resolveSweepParam returns the panel parameter name, or — when none is set — the model's first
@@ -148,7 +153,11 @@ func sweepRange(params studyParams, detail wire.ParameterDetail) (start, stop fl
 	if v0 == 0 {
 		return 0, 0, fmt.Errorf("set a sweep range: parameter %q has no nonzero default to sweep around", detail.Name)
 	}
-	return (1 - defaultSweepFraction) * v0, (1 + defaultSweepFraction) * v0, nil
+	lo, hi := (1-defaultSweepFraction)*v0, (1+defaultSweepFraction)*v0
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	return lo, hi, nil
 }
 
 // leadingFloat parses the leading number of a value string like "3 mm" → 3 (0 when absent), so the
@@ -157,18 +166,31 @@ func leadingFloat(value string) float64 {
 	return simNum(value, 0)
 }
 
-// collectSweep runs the study at each sampled parameter value and returns the (value, focus) points.
-func (e *Engine) collectSweep(cfg sweepConfig, params studyParams) ([]sweepPoint, error) {
+// collectSweep runs the study at each sampled parameter value and returns the (value, focus)
+// points along with the count of failed steps. Individual step failures (e.g. a CAD rebuild
+// error at one extreme) are recorded as NaN rather than discarding earlier valid samples; an
+// error is returned only if every step fails.
+func (e *Engine) collectSweep(cfg sweepConfig, params studyParams) ([]sweepPoint, int, error) {
 	points := make([]sweepPoint, 0, cfg.steps)
+	var firstErr error
+	failed := 0
 	for i := 0; i < cfg.steps; i++ {
 		v := cfg.valueAt(i)
 		focus, err := e.focusAtParam(cfg, v, params)
 		if err != nil {
-			return nil, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			failed++
+			points = append(points, sweepPoint{value: v, focusZ: math.NaN()})
+			continue
 		}
 		points = append(points, sweepPoint{value: v, focusZ: focus})
 	}
-	return points, nil
+	if failed == cfg.steps {
+		return nil, failed, firstErr
+	}
+	return points, failed, nil
 }
 
 // focusAtParam sets the swept parameter to v, recomputes the model, re-solves the study, and
@@ -188,14 +210,17 @@ func (e *Engine) focusAtParam(cfg sweepConfig, v float64, params studyParams) (f
 	return res.FocusZ, nil
 }
 
-// restoreParam puts a swept parameter back to its original expression and recomputes, so the sweep
-// leaves the model exactly as it found it. Errors are swallowed: this runs deferred on the cleanup
-// path, and a failure to restore must not mask the sweep's own outcome.
-func (e *Engine) restoreParam(name, expression string) {
-	if _, err := e.api.Parameters().Set(wire.ParameterSetArgs{Name: name, Expression: expression}); err != nil {
-		return
+// restoreParam puts a swept parameter back to its original expression and recomputes, so the
+// sweep leaves the model as it found it. Empty expression is a no-op (already restored).
+func (e *Engine) restoreParam(name, expression string) error {
+	if expression == "" {
+		return nil
 	}
-	_, _ = e.api.Documents().Update(true)
+	if _, err := e.api.Parameters().Set(wire.ParameterSetArgs{Name: name, Expression: expression}); err != nil {
+		return err
+	}
+	_, err := e.api.Documents().Update(true)
+	return err
 }
 
 // sweepSummary reports the swept range and the focus span over it (ignoring values where no focus

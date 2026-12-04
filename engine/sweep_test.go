@@ -3,9 +3,11 @@
 package engine
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
+	"oblikovati.org/api/types"
 	"oblikovati.org/api/wire"
 )
 
@@ -43,45 +45,41 @@ func TestFocusSpanIgnoresGaps(t *testing.T) {
 	}
 }
 
-// TestSweepNodesBreaksAtGaps proves the plot frame + labels are always drawn, the focus curve is
-// split into separate strips at NaN samples, and curve points stay inside the plot box.
-func TestSweepNodesBreaksAtGaps(t *testing.T) {
-	cfg := sweepConfig{param: "bore", unit: "cm", start: 0.3, stop: 0.7, steps: 5}
+// TestSweepPlotSpecBreaksAtGapsAndConvertsToMm proves the 2D PanelPlotSpec splits line series at
+// NaN gaps, converts internal cm focus coordinates to mm, and marshals cleanly to JSON.
+func TestSweepPlotSpecBreaksAtGapsAndConvertsToMm(t *testing.T) {
+	cfg := sweepConfig{param: "bore", unit: "mm", start: 3, stop: 7, steps: 5}
 	points := []sweepPoint{
-		{value: 0.3, focusZ: 8},
-		{value: 0.4, focusZ: 6},
-		{value: 0.5, focusZ: math.NaN()}, // gap splits the curve
-		{value: 0.6, focusZ: 5},
-		{value: 0.7, focusZ: 4},
+		{value: 3, focusZ: 8}, {value: 4, focusZ: 6},
+		{value: 5, focusZ: math.NaN()},
+		{value: 6, focusZ: 5}, {value: 7, focusZ: 4},
 	}
-	nodes := sweepNodes(cfg, points)
-	curves, markers := 0, 0
-	box := sweepBox()
-	for _, n := range nodes {
-		switch {
-		case n.Id == "traceon.sweep.markers":
-			markers++
-		case len(n.Id) > 19 && n.Id[:20] == "traceon.sweep.curve.":
-			curves++
-			for _, p := range n.Primitives {
-				// Coordinates are remapped to world axes: parameter → world x, focus → world y.
-				for i := 0; i+2 < len(p.Coordinates); i += 3 {
-					x, y := p.Coordinates[i], p.Coordinates[i+1]
-					if x < box.x0-1e-9 || x > box.x1+1e-9 || y < box.z0-1e-9 || y > box.z1+1e-9 {
-						t.Errorf("curve point (%g,%g) outside plot box", x, y)
-					}
-				}
+	spec := buildSweepPlotSpec(cfg, points)
+	if spec.YAxis.Unit != "mm" || spec.YAxis.Label != "Axial Focus z*" || spec.XAxis.Label != "bore" {
+		t.Fatalf("axes = (%+v, %+v)", spec.XAxis, spec.YAxis)
+	}
+	assertSweepSeriesShape(t, spec.Series)
+	if _, err := json.Marshal(spec); err != nil {
+		t.Fatalf("PanelPlotSpec failed JSON marshal: %v", err)
+	}
+}
+
+func assertSweepSeriesShape(t *testing.T, series []wire.PlotSeriesSpec) {
+	t.Helper()
+	lineCount, scatterCount := 0, 0
+	for _, s := range series {
+		if s.Kind == types.PlotSeriesLine {
+			lineCount++
+		}
+		if s.Kind == types.PlotSeriesScatter {
+			scatterCount++
+			if len(s.Y) != 4 || s.Y[0] != 80 || s.Y[3] != 40 {
+				t.Errorf("scatter Y (mm) = %v, want [80 60 50 40]", s.Y)
 			}
 		}
 	}
-	if curves != 2 {
-		t.Errorf("want 2 curve strips (split at the NaN), got %d", curves)
-	}
-	if markers != 1 {
-		t.Errorf("want 1 markers node, got %d", markers)
-	}
-	if !hasNode(nodes, "traceon.sweep.frame") || !hasNode(nodes, "traceon.sweep.labels") {
-		t.Error("plot must always include a frame and labels")
+	if lineCount != 2 || scatterCount != 1 {
+		t.Errorf("series counts = (%d lines, %d scatter), want (2, 1)", lineCount, scatterCount)
 	}
 }
 
@@ -96,31 +94,33 @@ func sweepFakeHost() *fakeHost {
 }
 
 // TestRunSweepRestoresParameter runs a full sweep and asserts it sampled every step, pushed a
-// focus-vs-parameter plot, and restored the swept parameter to its original expression.
+// Bottom Dock 2D PanelPlot window (with zero 3D plot lines!), and restored the swept parameter.
 func TestRunSweepRestoresParameter(t *testing.T) {
 	h := sweepFakeHost()
 	e := NewEngine(h)
-	e.params.sweepParam = "bore"
-	e.params.sweepStart = 0.3
-	e.params.sweepStop = 0.6
-	e.params.sweepSteps = 4
+	e.params.sweepParam, e.params.sweepStart, e.params.sweepStop, e.params.sweepSteps = "bore", 0.3, 0.6, 4
 
 	msg, err := e.runSweep()
-	if err != nil {
-		t.Fatalf("runSweep: %v", err)
+	if err != nil || msg == "" {
+		t.Fatalf("runSweep = (%q, %v)", msg, err)
 	}
-	// One set per step plus the final restore.
-	if len(h.paramSets) != 5 {
-		t.Fatalf("want 5 parameters.set calls (4 steps + restore), got %d", len(h.paramSets))
+	if len(h.paramSets) != 5 || h.paramSets[4].Expression != "0.3 cm" {
+		t.Fatalf("parameter sets = %+v, want 5 calls ending with restore 0.3 cm", h.paramSets)
 	}
-	if last := h.paramSets[len(h.paramSets)-1]; last.Expression != "0.3 cm" {
-		t.Errorf("parameter not restored: last set = %q, want original %q", last.Expression, "0.3 cm")
+	assertSweepPlotWindowNo3DLines(t, h)
+}
+
+func assertSweepPlotWindowNo3DLines(t *testing.T, h *fakeHost) {
+	t.Helper()
+	if h.sawCall(wire.MethodClientGraphicsSet) {
+		t.Error("sweep must not push 3D wireframe plot lines via clientGraphics.set")
 	}
-	if h.sweepGraph.ClientId != sweepClientID {
-		t.Errorf("expected a plot push to %q, got %q", sweepClientID, h.sweepGraph.ClientId)
+	win, ok := h.windows[TraceonSweepWindowID]
+	if !ok || win.Dock != types.DockBottom || !win.Visible {
+		t.Fatalf("sweep dockable window missing or not docked bottom/visible: %+v", win)
 	}
-	if msg == "" {
-		t.Error("expected a sweep summary message")
+	if len(win.Controls) != 1 || win.Controls[0].Kind != types.PanelPlot || win.Controls[0].Plot == nil {
+		t.Fatalf("expected 2D PanelPlot control in sweep window, got %+v", win.Controls)
 	}
 }
 
@@ -144,7 +144,7 @@ func TestRunSweepNeedsHostGeometry(t *testing.T) {
 // model's user parameter and default the range to ±50 % of its current value (3 mm → [1.5, 4.5]).
 func TestRunSweepAutoPicksParameter(t *testing.T) {
 	h := sweepFakeHost()
-	e := NewEngine(h) // sweepParam "" , range unset, steps default 9
+	e := NewEngine(h)
 	msg, err := e.runSweep()
 	if err != nil {
 		t.Fatalf("runSweep: %v", err)
@@ -167,7 +167,7 @@ func TestRunSweepAutoPicksParameter(t *testing.T) {
 // TestRunSweepRejectsNoParameter reports a friendly message when the model has no user parameter
 // to sweep, without erroring or mutating the model.
 func TestRunSweepRejectsNoParameter(t *testing.T) {
-	h := cylinderHost() // no paramList
+	h := cylinderHost()
 	e := NewEngine(h)
 	msg, err := e.runSweep()
 	if err != nil {
@@ -176,13 +176,4 @@ func TestRunSweepRejectsNoParameter(t *testing.T) {
 	if msg == "" || h.sawCall(wire.MethodParametersSet) {
 		t.Errorf("a model with no parameter should be rejected without setting parameters; msg=%q", msg)
 	}
-}
-
-func hasNode(nodes []wire.GraphicsNode, id string) bool {
-	for _, n := range nodes {
-		if n.Id == id {
-			return true
-		}
-	}
-	return false
 }

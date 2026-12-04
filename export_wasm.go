@@ -25,6 +25,9 @@ func (a *wasmTraceon) Manifest() string { return manifestJSON }
 func (a *wasmTraceon) Activate(caller client.Caller) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.active != nil { // idempotent, matching export.go
+		return nil
+	}
 	eng := engine.NewEngine(caller)
 	a.active = eng
 	go func() { _ = eng.Setup() }()

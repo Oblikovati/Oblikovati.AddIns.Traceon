@@ -4,6 +4,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -33,12 +34,6 @@ const coilTriGrid = 6
 type coil struct {
 	prof    *profile
 	current float64
-}
-
-// coilCurrents reads the per-coil current map (body index → amperes) from the active
-// document's traceon/currents attribute. Returns an empty map when unset or unreadable.
-func (e *Engine) coilCurrents() map[int]float64 {
-	return e.floatAttributeMap(attrCurrents)
 }
 
 // magnet is a sectioned permanent-magnet body: its (r, z) cross-section (cm, for rendering)
@@ -95,18 +90,6 @@ func isMagnet(index int, name string, magnets map[int]float64, defaultMag float6
 	return 0, false
 }
 
-// magnetMagnetisations reads the per-magnet axial magnetisation map (body index → A/m) from
-// the active document's traceon/magnets attribute.
-func (e *Engine) magnetMagnetisations() map[int]float64 {
-	return e.floatAttributeMap(attrMagnets)
-}
-
-// ironPermeabilities reads the per-iron relative-permeability map (body index → μr) from the
-// active document's traceon/permeability attribute.
-func (e *Engine) ironPermeabilities() map[int]float64 {
-	return e.floatAttributeMap(attrPermeability)
-}
-
 // isIron reports whether a body is a magnetizable (soft-magnetic) body that RESPONDS to the
 // field — it has a permeability in the traceon/permeability attribute, or its name contains
 // "iron" or "magnetizable". The resolved relative permeability is returned.
@@ -127,11 +110,11 @@ type iron struct {
 	permeability float64
 }
 
-// floatAttributeMap reads a JSON {bodyIndex: value} attribute in the traceon set into a map.
-func (e *Engine) floatAttributeMap(name string) map[int]float64 {
+// floatAttributeMapForDoc reads a JSON {bodyIndex: value} attribute on an already-resolved
+// document ID, avoiding redundant Documents().List() RPCs during collectBodies.
+func (e *Engine) floatAttributeMapForDoc(docID uint64, name string) map[int]float64 {
 	out := map[int]float64{}
-	docID, ok := e.activeDocID()
-	if !ok {
+	if docID == 0 {
 		return out
 	}
 	res, err := e.api.Attributes().Get(docID, attrSet, name)
@@ -195,6 +178,9 @@ func buildIronCharges(irons []iron, preField solver.PreField) (solver.EffectiveP
 	var lines []radial.Line
 	var perms []float64
 	for _, ir := range irons {
+		if ir.permeability <= 1 || math.IsNaN(ir.permeability) || math.IsInf(ir.permeability, 0) {
+			return solver.EffectivePointCharges{}, fmt.Errorf("iron relative permeability must be > 1, got %g", ir.permeability)
+		}
 		il, _, _ := ir.prof.lineElements(0, cmToMetres)
 		for _, l := range il {
 			lines = append(lines, l)
@@ -249,8 +235,10 @@ func ironNode(irons []iron) (graphicsLines, bool) {
 }
 
 // triangulateCrossSection fills the coil's (r, z) cross-section with triangles in the meridian
-// plane (vertices at (r, 0, z), scaled). It grids the cross-section's bounding region — the
-// common revolved-rectangle coil fills its bounds, so a uniform grid captures it exactly.
+// plane (vertices at (r, 0, z), scaled). It grids the cross-section's bounding region and keeps
+// only triangles whose centroids lie inside the profile's actual polygon loops, so rectangular
+// coils are captured identically while non-rectangular (circular, chamfered, L/C-shaped) coils
+// are not inflated into solid rectangles.
 func triangulateCrossSection(p *profile, scale float64) []geom3d.Triangle {
 	rMin, rMax, zMin, zMax := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
 	for _, loop := range p.loops {
@@ -270,12 +258,41 @@ func triangulateCrossSection(p *profile, scale float64) []geom3d.Triangle {
 			r1 := rMin + (rMax-rMin)*float64(i+1)/coilTriGrid
 			z0 := zMin + (zMax-zMin)*float64(j)/coilTriGrid
 			z1 := zMin + (zMax-zMin)*float64(j+1)/coilTriGrid
-			tris = append(tris,
-				geom3d.Triangle{vert(r0, z0), vert(r1, z0), vert(r1, z1)},
-				geom3d.Triangle{vert(r0, z0), vert(r1, z1), vert(r0, z1)})
+			// Lower-right triangle: (r0,z0)-(r1,z0)-(r1,z1)
+			c1 := geom2d.Point2{(r0 + r1 + r1) / 3, (z0 + z0 + z1) / 3}
+			if pointInProfile(c1, p) {
+				tris = append(tris, geom3d.Triangle{vert(r0, z0), vert(r1, z0), vert(r1, z1)})
+			}
+			// Upper-left triangle: (r0,z0)-(r1,z1)-(r0,z1)
+			c2 := geom2d.Point2{(r0 + r1 + r0) / 3, (z0 + z1 + z1) / 3}
+			if pointInProfile(c2, p) {
+				tris = append(tris, geom3d.Triangle{vert(r0, z0), vert(r1, z1), vert(r0, z1)})
+			}
 		}
 	}
 	return tris
+}
+
+// pointInProfile reports whether pt lies inside any meridian polygon of p (even-odd ray cast).
+func pointInProfile(pt geom2d.Point2, p *profile) bool {
+	inside := false
+	for _, loop := range p.loops {
+		n := len(loop)
+		if n < 3 {
+			continue
+		}
+		for i := 0; i < n; i++ {
+			a := loop[i]
+			b := loop[(i+1)%n]
+			if (a[1] > pt[1]) != (b[1] > pt[1]) {
+				rCross := a[0] + (pt[1]-a[1])*(b[0]-a[0])/(b[1]-a[1])
+				if pt[0] < rCross {
+					inside = !inside
+				}
+			}
+		}
+	}
+	return inside
 }
 
 // coilExtent returns the (r, z) bounding box (cm) spanning every coil — for placing the

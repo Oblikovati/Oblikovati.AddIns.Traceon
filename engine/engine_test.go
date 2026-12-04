@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 
 	"oblikovati.org/api/types"
@@ -18,9 +19,10 @@ import (
 )
 
 // fakeHost is a named fake HostCaller (no live host): it answers the wire methods a study
-// issues with canned JSON, records the methods it saw, and captures the client-graphics
-// payload so a test can assert the section→solve→trace→render pipeline ran end to end.
+// issues with canned JSON, records the methods it saw, and captures client-graphics, dockable
+// window, environment, command, and legend payloads for F.I.R.S.T. assertions.
 type fakeHost struct {
+	mu           sync.Mutex
 	calls        []string
 	failOn       string // method to fail, for error-path tests ("" = none)
 	facets       wire.FacetSetResult
@@ -40,13 +42,23 @@ type fakeHost struct {
 	paramList    []wire.ParameterInfo          // parameters.list result (for auto-pick)
 	paramSets    []wire.ParameterSetArgs       // recorded parameters.set calls (to verify restore)
 	lastGraph    wire.SetClientGraphicsArgs
-	sweepGraph   wire.SetClientGraphicsArgs // captured client-graphics push to the sweep group
+	lastLegend   wire.ViewportLegendSpec
+	envSpec      wire.EnvironmentSpec
+	commands     []wire.CreateCommandArgs
+	windows      map[string]wire.DockableWindowSpec
+	visibleSet   map[string]bool
+	lastStatus   string
 }
 
 func (h *fakeHost) Call(method string, req []byte) ([]byte, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.calls = append(h.calls, method)
 	if method == h.failOn {
 		return nil, errors.New("forced failure")
+	}
+	if out, handled, err := h.handleUICall(method, req); handled {
+		return out, err
 	}
 	switch method {
 	case wire.MethodBodyList:
@@ -122,11 +134,7 @@ func (h *fakeHost) Call(method string, req []byte) ([]byte, error) {
 	case wire.MethodClientGraphicsSet:
 		var g wire.SetClientGraphicsArgs
 		_ = json.Unmarshal(req, &g)
-		if g.ClientId == sweepClientID {
-			h.sweepGraph = g
-		} else {
-			h.lastGraph = g
-		}
+		h.lastGraph = g
 		return []byte("{}"), nil
 	default:
 		return []byte("{}"), nil
@@ -134,6 +142,8 @@ func (h *fakeHost) Call(method string, req []byte) ([]byte, error) {
 }
 
 func (h *fakeHost) sawCall(method string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for _, c := range h.calls {
 		if c == method {
 			return true

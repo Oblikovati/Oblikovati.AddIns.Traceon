@@ -6,7 +6,10 @@
 // to keep the assembled matrix (and hence every field) equivalent.
 package quad
 
-import "math"
+import (
+	"math"
+	"sort"
+)
 
 // Default tolerances match the Python wrapper (and scipy.integrate.quad), so a Go call
 // with DefaultTol reproduces the upstream subdivision exactly.
@@ -124,12 +127,18 @@ func IntegrateWithSingularities(f Func, a, b float64, points []float64, absTol, 
 		}
 	}
 	bounds = append(bounds, b)
+	sort.Float64s(bounds)
 	sum := 0.0
 	for i := 0; i+1 < len(bounds); i++ {
+		if bounds[i+1] <= bounds[i] {
+			continue
+		}
 		sum += AdaptiveRecursive(f, bounds[i], bounds[i+1], absTol, relTol)
 	}
 	return sum
 }
+
+const maxAdaptiveTolSteps = 100000
 
 // AdaptiveTol integrates f over [a, b] using the G7/K15 pair with greedy bisection: on
 // each panel it forms both estimates, and if their difference passes the abs OR rel
@@ -141,9 +150,15 @@ func AdaptiveTol(f Func, a, b, absTol, relTol float64) float64 {
 	currentStart := a
 	currentEnd := b
 
-	for currentStart < b {
+	for steps := 0; currentStart < b && steps < maxAdaptiveTolSteps; steps++ {
 		c := (currentStart + currentEnd) / 2.0
 		h := (currentEnd - currentStart) / 2.0
+		if c <= currentStart || c >= currentEnd {
+			// Interval collapsed to floating-point roundoff; accept and advance.
+			currentStart = currentEnd
+			currentEnd = b
+			continue
+		}
 
 		g7 := h * g7Weights[0] * f(c)
 		k15 := h * k15Weights[0] * f(c)
@@ -158,6 +173,9 @@ func AdaptiveTol(f Func, a, b, absTol, relTol float64) float64 {
 		}
 
 		errEst := math.Abs(k15 - g7)
+		if math.IsNaN(errEst) {
+			return math.NaN()
+		}
 		if errEst <= absTol || errEst <= relTol*math.Abs(k15) {
 			result += k15
 			currentStart = currentEnd

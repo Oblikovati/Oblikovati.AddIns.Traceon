@@ -53,7 +53,9 @@ func (cgoHostCaller) Call(method string, req []byte) ([]byte, error) {
 		return nil, errors.New("traceon: host call failed")
 	}
 	out := C.GoBytes(unsafe.Pointer(resp), respLen)
-	C.host_free(freeFn, resp)
+	if freeFn != nil {
+		C.host_free(freeFn, resp)
+	}
 	if rc != C.OBK_OK {
 		return nil, errors.New(string(out)) // host-formatted error message
 	}

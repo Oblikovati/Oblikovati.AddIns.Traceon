@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Assign Face Excitation">
+  <title>Assign Face Excitation</title>
+  <desc>Bind Electrode Voltage, Coil Current, or Permanent Magnet excitation to selected B-Rep faces.</desc>
+  <g id="layer-body">
+    <polygon class="f-icon-body-top s-icon-body-stroke" points="15,7 24.5,11.8 15,16.6 5.5,11.8" fill="#D2D7E2" stroke="#181B22" stroke-width="1.15" stroke-linejoin="round"/>
+    <polygon class="f-icon-body-front s-icon-body-stroke" points="5.5,11.8 15,16.6 15,26.6 5.5,21.8" fill="#9EA6B8" stroke="#181B22" stroke-width="1.15" stroke-linejoin="round"/>
+    <polygon class="f-icon-body-side s-icon-body-stroke" points="24.5,11.8 15,16.6 15,26.6 24.5,21.8" fill="#677084" stroke="#181B22" stroke-width="1.15" stroke-linejoin="round"/>
+  </g>
+  <g id="layer-accent">
+    <polygon points="15,16.6 24.5,11.8 24.5,21.8 15,26.6" class="f-icon-sel-front s-icon-sel-stroke" fill="#14B8A6" stroke="#0B2926" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M20.5,4.2 L17.5,9.5 H20.8 L18.5,14.5" fill="none" class="s-accent-work" stroke="#F59E0B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

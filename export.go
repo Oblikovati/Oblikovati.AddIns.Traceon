@@ -83,6 +83,9 @@ func ObkAddInDeactivate() C.int {
 
 //export ObkAddInNotify
 func ObkAddInNotify(ev *C.uint8_t, n C.int) C.int {
+	if ev == nil || n <= 0 {
+		return C.OBK_OK
+	}
 	mu.Lock()
 	eng := active
 	mu.Unlock()

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Einzel 3-Electrode Lens">
+  <title>Einzel 3-Electrode Lens</title>
+  <desc>Symmetric 3-aperture electrostatic lens.</desc>
+  <g id="layer-body">
+    <rect x="2.2" y="2.2" width="2.6" height="4.4" rx="0.4" class="f-icon-body-front s-icon-body-stroke" fill="#9EA6B8" stroke="#181B22" stroke-width="0.85"/>
+    <rect x="2.2" y="9.4" width="2.6" height="4.4" rx="0.4" class="f-icon-body-front s-icon-body-stroke" fill="#9EA6B8" stroke="#181B22" stroke-width="0.85"/>
+    <rect x="11.2" y="2.2" width="2.6" height="4.4" rx="0.4" class="f-icon-body-front s-icon-body-stroke" fill="#9EA6B8" stroke="#181B22" stroke-width="0.85"/>
+    <rect x="11.2" y="9.4" width="2.6" height="4.4" rx="0.4" class="f-icon-body-front s-icon-body-stroke" fill="#9EA6B8" stroke="#181B22" stroke-width="0.85"/>
+  </g>
+  <g id="layer-accent">
+    <rect x="6.7" y="1.8" width="2.6" height="4.8" rx="0.4" class="f-icon-surf-front s-icon-surf-stroke" fill="#F59E0B" stroke="#2E1D05" stroke-width="0.85"/>
+    <rect x="6.7" y="9.4" width="2.6" height="4.8" rx="0.4" class="f-icon-surf-front s-icon-surf-stroke" fill="#F59E0B" stroke="#2E1D05" stroke-width="0.85"/>
+    <line x1="1.2" y1="8" x2="14.8" y2="8" class="s-accent-selection-bright" stroke="#2DD4BF" stroke-width="1.35" stroke-linecap="round"/>
+  </g>
+</svg>

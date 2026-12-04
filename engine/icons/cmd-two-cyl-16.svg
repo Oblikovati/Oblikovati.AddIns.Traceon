@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Two-Cylinder Immersion Lens">
+  <title>Two-Cylinder Immersion Lens</title>
+  <desc>Two coaxial cylinder electrodes across an accelerating gap.</desc>
+  <g id="layer-body">
+    <rect x="1.8" y="2.8" width="5.2" height="3.3" rx="0.4" class="f-icon-body-front s-icon-body-stroke" fill="#9EA6B8" stroke="#181B22" stroke-width="0.85"/>
+    <rect x="1.8" y="9.9" width="5.2" height="3.3" rx="0.4" class="f-icon-body-front s-icon-body-stroke" fill="#9EA6B8" stroke="#181B22" stroke-width="0.85"/>
+  </g>
+  <g id="layer-accent">
+    <rect x="9.0" y="2.8" width="5.2" height="3.3" rx="0.4" class="f-icon-mod-front s-icon-mod-stroke" fill="#8172FA" stroke="#1D1840" stroke-width="0.85"/>
+    <rect x="9.0" y="9.9" width="5.2" height="3.3" rx="0.4" class="f-icon-mod-front s-icon-mod-stroke" fill="#8172FA" stroke="#1D1840" stroke-width="0.85"/>
+    <line x1="1.2" y1="8" x2="14.8" y2="8" class="s-accent-selection-bright" stroke="#2DD4BF" stroke-width="1.35" stroke-linecap="round"/>
+  </g>
+</svg>
