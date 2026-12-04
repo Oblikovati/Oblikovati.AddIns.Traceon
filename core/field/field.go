@@ -89,14 +89,22 @@ func (f FieldRadialBEM) MagnetostaticFieldAtPoint(point geom2d.Vertex) geom2d.Ve
 // reconstructs the off-axis field from the radial series. Fast near the axis; accuracy
 // degrades with radius and the field is zero outside [zmin, zmax]. Port of FieldRadialAxial.
 type FieldRadialAxial struct {
-	z      []float64
-	coeffs radial.AxialCoeffs
+	z         []float64
+	coeffs    radial.AxialCoeffs
+	magCoeffs radial.AxialCoeffs
 }
 
 // NewFieldRadialAxial builds the axial interpolation of an electrostatic charge
 // distribution over N uniformly-spaced samples in [zmin, zmax]. Port of
 // FieldRadialAxial._get_interpolation_coefficients (electrostatic).
 func NewFieldRadialAxial(epc solver.EffectivePointCharges, zmin, zmax float64, n int) (FieldRadialAxial, error) {
+	return NewFieldRadialAxialFull(epc, solver.EffectivePointCharges{}, solver.CurrentCharges{}, zmin, zmax, n)
+}
+
+// NewFieldRadialAxialFull builds the axial interpolation for electrostatic charges,
+// magnetostatic surface charges, and coil current rings over N uniformly-spaced samples
+// in [zmin, zmax]. Port of FieldRadialAxial._get_interpolation_coefficients.
+func NewFieldRadialAxialFull(elec, mag solver.EffectivePointCharges, current solver.CurrentCharges, zmin, zmax float64, n int) (FieldRadialAxial, error) {
 	if zmax <= zmin {
 		return FieldRadialAxial{}, fmt.Errorf("field.NewFieldRadialAxial: zmax %g must exceed zmin %g", zmax, zmin)
 	}
@@ -104,22 +112,75 @@ func NewFieldRadialAxial(epc solver.EffectivePointCharges, zmin, zmax float64, n
 		return FieldRadialAxial{}, fmt.Errorf("field.NewFieldRadialAxial: need >=3 samples, got %d", n)
 	}
 	z := linspace(zmin, zmax, n)
-	derivs := radial.AxialDerivativesRadial(z, epc.Charges, epc.Jac, epc.Pos)
-	coeffs, err := quinticSplineCoefficients(z, derivs)
-	if err != nil {
-		return FieldRadialAxial{}, err
+	var elecCoeffs radial.AxialCoeffs
+	if len(elec.Charges) > 0 {
+		derivs := radial.AxialDerivativesRadial(z, elec.Charges, elec.Jac, elec.Pos)
+		var err error
+		elecCoeffs, err = quinticSplineCoefficients(z, derivs)
+		if err != nil {
+			return FieldRadialAxial{}, err
+		}
 	}
-	return FieldRadialAxial{z: z, coeffs: coeffs}, nil
+	var magCoeffs radial.AxialCoeffs
+	if len(mag.Charges) > 0 || len(current.Currents) > 0 {
+		derivs := make([][radial.Deriv2DMax]float64, n)
+		if len(mag.Charges) > 0 {
+			md := radial.AxialDerivativesRadial(z, mag.Charges, mag.Jac, mag.Pos)
+			for i := range derivs {
+				for l := 0; l < radial.Deriv2DMax; l++ {
+					derivs[i][l] += md[i][l]
+				}
+			}
+		}
+		if len(current.Currents) > 0 {
+			cd := radial.CurrentAxialDerivativesRadial(z, current.Currents, current.Jac, current.Pos)
+			for i := range derivs {
+				for l := 0; l < radial.Deriv2DMax; l++ {
+					derivs[i][l] += cd[i][l]
+				}
+			}
+		}
+		var err error
+		magCoeffs, err = quinticSplineCoefficients(z, derivs)
+		if err != nil {
+			return FieldRadialAxial{}, err
+		}
+	}
+	return FieldRadialAxial{z: z, coeffs: elecCoeffs, magCoeffs: magCoeffs}, nil
 }
 
-// PotentialAtPoint returns the interpolated potential at point (zero outside [zmin, zmax]).
+// PotentialAtPoint returns the interpolated electrostatic potential at point (zero outside [zmin, zmax]).
 func (f FieldRadialAxial) PotentialAtPoint(point geom2d.Vertex) float64 {
+	if len(f.coeffs) == 0 {
+		return 0
+	}
 	return radial.PotentialRadialDerivs(point, f.z, f.coeffs)
 }
 
 // FieldAtPoint returns the interpolated electric field at point (zero outside [zmin, zmax]).
 func (f FieldRadialAxial) FieldAtPoint(point geom2d.Vertex) geom2d.Vertex {
+	if len(f.coeffs) == 0 {
+		return geom2d.Vertex{}
+	}
 	return radial.FieldRadialDerivs(point, f.z, f.coeffs)
+}
+
+// MagnetostaticPotentialAtPoint returns the interpolated magnetic scalar potential at point
+// (zero outside [zmin, zmax] or when no magnetic sources are present).
+func (f FieldRadialAxial) MagnetostaticPotentialAtPoint(point geom2d.Vertex) float64 {
+	if len(f.magCoeffs) == 0 {
+		return 0
+	}
+	return radial.PotentialRadialDerivs(point, f.z, f.magCoeffs)
+}
+
+// MagnetostaticFieldAtPoint returns the interpolated magnetic field (Hx, Hy, Hz) at point
+// (zero outside [zmin, zmax] or when no magnetic sources are present).
+func (f FieldRadialAxial) MagnetostaticFieldAtPoint(point geom2d.Vertex) geom2d.Vertex {
+	if len(f.magCoeffs) == 0 {
+		return geom2d.Vertex{}
+	}
+	return radial.FieldRadialDerivs(point, f.z, f.magCoeffs)
 }
 
 // quinticSplineCoefficients assembles the per-interval [Deriv2DMax][6] coefficient blocks

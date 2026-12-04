@@ -19,7 +19,7 @@ const (
 )
 
 // assignRoles are the excitation roles the panel offers; any other text falls back to electrode.
-var assignRoles = map[string]bool{"electrode": true, "coil": true, "magnet": true, "iron": true}
+var assignRoles = map[string]bool{"electrode": true, "dielectric": true, "coil": true, "magnet": true, "iron": true}
 
 // normalizeRef converts a viewport selection ref to the raw reference-key form that
 // model.referenceKeys returns. The selection canonicalises a picked entity to "<kind>/<base64url
@@ -136,8 +136,10 @@ func (e *Engine) bodyAssignment(docID uint64, bodyKey string) (role string, valu
 
 // applyAssignment sorts an assigned body into the right excitation set by its role, returning
 // whether it was assigned (so it bypasses the name/material/default classification).
-func applyAssignment(role string, value float64, prof *profile, coils *[]coil, magnets *[]magnet, irons *[]iron, electrodes *[]electrode) {
+func applyAssignment(role string, value float64, prof *profile, dielectrics *[]dielectric, coils *[]coil, magnets *[]magnet, irons *[]iron, electrodes *[]electrode) {
 	switch role {
+	case "dielectric":
+		*dielectrics = append(*dielectrics, dielectric{prof: prof, permittivity: value})
 	case "coil":
 		*coils = append(*coils, coil{prof: prof, current: value})
 	case "magnet":

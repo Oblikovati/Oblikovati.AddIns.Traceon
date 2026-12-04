@@ -24,9 +24,30 @@ type plotBox struct {
 	x0, x1, z0, z1 float64
 }
 
-// sweepBox places the plot box just left of the optical axis.
+// sweepBox places the default plot box just left of the optical axis (used when no study
+// extent is available).
 func sweepBox() plotBox {
 	return plotBox{x0: -(sweepPlotMargin + sweepPlotWidth), x1: -sweepPlotMargin, z0: 0, z1: sweepPlotHeight}
+}
+
+// sweepBoxForExtent sizes and places the plot box relative to the solved study's (r, z) extent
+// (cm), sitting left of the optical axis (x < 0) at the same scale and axial position as the
+// geometry. Falls back to sweepBox() when the extent is empty or invalid.
+func sweepBoxForExtent(rMax, zMin, zMax float64) plotBox {
+	if !(rMax > 0) || math.IsInf(zMin, 0) || math.IsInf(zMax, 0) || math.IsNaN(rMax) || math.IsNaN(zMin) || math.IsNaN(zMax) {
+		return sweepBox()
+	}
+	size := math.Max(zMax-zMin, rMax)
+	if size <= 0 {
+		return sweepBox()
+	}
+	margin := 0.25 * rMax
+	return plotBox{
+		x0: -(margin + size),
+		x1: -margin,
+		z0: zMin,
+		z1: zMin + size,
+	}
 }
 
 // mapX maps a parameter value in [lo, hi] to the box's horizontal span (degenerate range → centre).
@@ -48,18 +69,28 @@ func (b plotBox) mapZ(value, lo, hi float64) float64 {
 // pushSweepPlot renders the focus-vs-parameter plot into its own client-graphics group (leaving the
 // last study's field + trajectories untouched).
 func (e *Engine) pushSweepPlot(cfg sweepConfig, points []sweepPoint) error {
+	box := sweepBox()
+	e.mu.Lock()
+	if e.cache != nil {
+		box = sweepBoxForExtent(e.cache.rMax, e.cache.zMin, e.cache.zMax)
+	}
+	e.mu.Unlock()
 	_, err := e.api.Graphics().Set(wire.SetClientGraphicsArgs{
 		ClientId: sweepClientID,
 		Lane:     string(types.GraphicsLanePersistent),
-		Nodes:    sweepNodes(cfg, points),
+		Nodes:    sweepNodesInBox(cfg, points, box),
 	})
 	return err
 }
 
-// sweepNodes assembles the plot overlay: an axis frame with labels, plus the focus curve and its
-// sample markers (omitted when no focus formed anywhere — only the labelled frame is shown).
+// sweepNodes assembles the plot overlay in the default plot box.
 func sweepNodes(cfg sweepConfig, points []sweepPoint) []wire.GraphicsNode {
-	box := sweepBox()
+	return sweepNodesInBox(cfg, points, sweepBox())
+}
+
+// sweepNodesInBox assembles the plot overlay inside box: an axis frame with labels, plus the
+// focus curve and its sample markers (omitted when no focus formed anywhere).
+func sweepNodesInBox(cfg sweepConfig, points []sweepPoint, box plotBox) []wire.GraphicsNode {
 	fLo, fHi, found := focusSpan(points)
 	nodes := []wire.GraphicsNode{frameNode(box), labelsNode(cfg, box, fLo, fHi, found)}
 	if !found {

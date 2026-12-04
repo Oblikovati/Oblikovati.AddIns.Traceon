@@ -14,6 +14,9 @@ import (
 // _convert_velocity_to_SI.
 func ConvertVelocityToSI(velocity geom3d.Vec3, mass float64) geom3d.Vec3 {
 	speedEV := geom3d.Norm3D(velocity[0], velocity[1], velocity[2])
+	if speedEV <= 0 || mass <= 0 || math.IsNaN(speedEV) {
+		return geom3d.Vec3{}
+	}
 	speed := math.Sqrt(2 * speedEV * constants.ElementaryCharge / mass)
 	scale := speed / speedEV
 	return geom3d.Vec3{velocity[0] * scale, velocity[1] * scale, velocity[2] * scale}
@@ -22,7 +25,13 @@ func ConvertVelocityToSI(velocity geom3d.Vec3, mass float64) geom3d.Vec3 {
 // VelocityVec builds an initial velocity (m/s) of the given kinetic energy (eV) along
 // direction (normalized internally) for a particle of mass kg. Port of velocity_vec.
 func VelocityVec(eV float64, direction geom3d.Vec3, mass float64) geom3d.Vec3 {
+	if eV <= 0 || mass <= 0 || math.IsNaN(eV) {
+		return geom3d.Vec3{}
+	}
 	norm := geom3d.Norm3D(direction[0], direction[1], direction[2])
+	if norm == 0 || math.IsNaN(norm) {
+		return geom3d.Vec3{}
+	}
 	scaled := geom3d.Vec3{eV * direction[0] / norm, eV * direction[1] / norm, eV * direction[2] / norm}
 	return ConvertVelocityToSI(scaled, mass)
 }
@@ -69,6 +78,9 @@ func PlaneIntersection(positions []State, p0, normal geom3d.Vec3) (State, bool) 
 		return out, false
 	}
 	nn := geom3d.Norm3D(normal[0], normal[1], normal[2])
+	if nn == 0 || math.IsNaN(nn) {
+		return out, false
+	}
 	kappa := func(s State) float64 {
 		return (normal[2]*p0[2] - s[2]*normal[2] + normal[1]*p0[1] - s[1]*normal[1] + normal[0]*p0[0] - s[0]*normal[0]) / nn
 	}

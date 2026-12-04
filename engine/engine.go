@@ -70,9 +70,10 @@ type Engine struct {
 	host HostCaller
 	api  *client.Client
 
-	mu      sync.Mutex // guards params + running
+	mu      sync.Mutex // guards params, running, and solvedCache
 	params  studyParams
-	running bool // a study is in flight (coalesces overlapping command triggers)
+	running bool      // a study is in flight (coalesces overlapping command triggers)
+	cache   *bemCache // last solved BEM field, reused when geometry + excitations are unchanged
 }
 
 // NewEngine binds the engine to the host transport with default simulation parameters.
@@ -111,12 +112,18 @@ func lensForCommand(id string) (paramLens, bool) {
 }
 
 // studySummary formats the one-line status reported after a completed study, including the
-// axial focus when the beam crosses the optical axis.
+// axial focus when the beam crosses the optical axis and any physics-regime warnings.
 func studySummary(res *StudyResult) string {
 	s := fmt.Sprintf("Traceon: %d electrode(s), %d coil(s), %d magnet(s), %d iron, %d elements, %d rays",
 		res.ElectrodeCount, res.CoilCount, res.MagnetCount, res.IronCount, res.ElementCount, res.RayCount)
+	if res.DielectricCount > 0 {
+		s += fmt.Sprintf(", %d dielectric(s)", res.DielectricCount)
+	}
 	if !math.IsNaN(res.FocusZ) {
 		s += fmt.Sprintf(" — focus z = %.3f cm", res.FocusZ)
+	}
+	for _, w := range res.Warnings {
+		s += " [warning: " + w + "]"
 	}
 	return s
 }
@@ -179,7 +186,9 @@ func (e *Engine) Notify(ev []byte) {
 		}
 		if lens, ok := lensForCommand(c.Command); ok {
 			e.mu.Lock()
-			e.params.lens = lens
+			if !e.running {
+				e.params.lens = lens
+			}
 			e.mu.Unlock()
 			e.launchStudy()
 		} else if c.Command == AssignSelectionCommandID {
@@ -231,7 +240,20 @@ func (e *Engine) launchStudy() {
 // calls the host — selection, reference keys, attribute set — which must never run on the session
 // goroutine), reporting the outcome to the status bar.
 func (e *Engine) launchAssign() {
+	e.mu.Lock()
+	if e.running {
+		e.mu.Unlock()
+		return
+	}
+	e.running = true
+	e.mu.Unlock()
+
 	go func() {
+		defer func() {
+			e.mu.Lock()
+			e.running = false
+			e.mu.Unlock()
+		}()
 		msg, err := e.assignToSelection()
 		if err != nil {
 			_, _ = e.api.Status().SetText("Traceon assign failed: " + err.Error())

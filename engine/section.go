@@ -135,11 +135,15 @@ func nonAxisymmetric(f wire.FacetSetResult) bool {
 // the per-face vertex index runs. A no-op when the facet set carries no connectivity.
 func forEachFaceEdgeMidpoint(f wire.FacetSetResult, sample func(x, y, z float64)) {
 	xyz, idx := f.VertexCoordinates, f.VertexIndices
+	nVerts := len(xyz) / 3
 	at := func(v int) (float64, float64, float64) { return xyz[v*3], xyz[v*3+1], xyz[v*3+2] }
 	pos := 0
 	for _, count := range f.IndexCountPerFace {
 		for k := 0; k < count && pos+count <= len(idx); k++ {
 			a, b := idx[pos+k], idx[pos+(k+1)%count]
+			if a < 0 || a >= nVerts || b < 0 || b >= nVerts {
+				continue
+			}
 			ax, ay, az := at(a)
 			bx, by, bz := at(b)
 			sample((ax+bx)/2, (ay+by)/2, (az+bz)/2)
@@ -211,7 +215,11 @@ func fullMeridian(xyz []float64) []geom2d.Point2 {
 			loop = append(loop, geom2d.Point2{minR[b], zOf(b)})
 		}
 	}
-	return dedupeLoop(loop)
+	pts := dedupeLoop(loop)
+	if len(pts) >= 3 && !samePoint(pts[0], pts[len(pts)-1]) {
+		pts = append(pts, pts[0])
+	}
+	return pts
 }
 
 // coincidentTol is the (r, z) distance (cm) below which two profile points are treated as
@@ -242,21 +250,77 @@ func dedupeLoop(loop []geom2d.Point2) []geom2d.Point2 {
 
 // segmentDivisions subdivides each meridian segment into this many BEM elements, so a flat
 // electrode wall (which tessellates to only its two rims) is still discretized finely enough
-// for an accurate boundary-element solve.
-const segmentDivisions = 12
+// for an accurate boundary-element solve. maxElementsPerProfile caps total elements per body
+// so finely tessellated/filleted B-Rep wires don't blow up the dense O(N³) BEM solve.
+const (
+	segmentDivisions      = 12
+	maxElementsPerProfile = 240
+)
+
+// ensureOutwardLoop orients a closed meridian loop (or an open arc whose endpoints sit on
+// r = 0) so that radial.ElementNormal points outward from the enclosed body, using the
+// divergence-theorem flux ∮ r·n_r dl > 0 (mirroring core/mesh/orientation.go).
+func ensureOutwardLoop(loop []geom2d.Point2) []geom2d.Point2 {
+	if len(loop) < 3 {
+		return loop
+	}
+	closed := samePoint(loop[0], loop[len(loop)-1])
+	axisArc := loop[0][0] <= axisFoldEps && loop[len(loop)-1][0] <= axisFoldEps
+	if !closed && !axisArc {
+		return loop
+	}
+	flux := 0.0
+	for i := 0; i+1 < len(loop); i++ {
+		a, b := loop[i], loop[i+1]
+		length := geom2d.Length2D(a, b)
+		if length == 0 {
+			continue
+		}
+		n := geom2d.Normal2D(a, b)
+		flux += 0.5 * (a[0] + b[0]) * n[0] * length
+	}
+	if flux >= 0 {
+		return loop
+	}
+	rev := make([]geom2d.Point2, len(loop))
+	for i := range loop {
+		rev[i] = loop[len(loop)-1-i]
+	}
+	return rev
+}
 
 // lineElements builds the radial BEM line elements (GMSH line4 cubics) from the profile,
-// scaling the (r, z) points by `scale` (e.g. cm→metres) so the solve runs in SI units. Each
-// meridian segment is subdivided into segmentDivisions straight cubic elements at the given
-// fixed voltage.
+// scaling the (r, z) points by `scale` (e.g. cm→metres) so the solve runs in SI units.
+// Closed loops and axis-anchored arcs are oriented with outward normals, degenerate zero-length
+// and on-axis (r = 0) segments are skipped, and subdivision is capped for dense B-Rep wires.
 func (p *profile) lineElements(voltage, scale float64) ([]radial.Line, []radial.ExcitationType, []float64) {
-	var lines []radial.Line
+	totalSegs := 0
 	for _, loop := range p.loops {
+		if len(loop) >= 2 {
+			totalSegs += len(loop) - 1
+		}
+	}
+	divs := segmentDivisions
+	if totalSegs > 0 && totalSegs*divs > maxElementsPerProfile {
+		divs = maxElementsPerProfile / totalSegs
+		if divs < 1 {
+			divs = 1
+		}
+	}
+	var lines []radial.Line
+	for _, rawLoop := range p.loops {
+		loop := ensureOutwardLoop(rawLoop)
 		for i := 0; i+1 < len(loop); i++ {
 			a, b := loop[i], loop[i+1]
-			for s := 0; s < segmentDivisions; s++ {
-				t0 := float64(s) / segmentDivisions
-				t1 := float64(s+1) / segmentDivisions
+			if math.Hypot(b[0]-a[0], b[1]-a[1]) < 1e-12 {
+				continue
+			}
+			if a[0] <= 1e-12 && b[0] <= 1e-12 {
+				continue // on-axis edge has zero ring radius and would create a singular BEM row
+			}
+			for s := 0; s < divs; s++ {
+				t0 := float64(s) / float64(divs)
+				t1 := float64(s+1) / float64(divs)
 				sa := geom2d.Point2{a[0] + (b[0]-a[0])*t0, a[1] + (b[1]-a[1])*t0}
 				sb := geom2d.Point2{a[0] + (b[0]-a[0])*t1, a[1] + (b[1]-a[1])*t1}
 				lines = append(lines, straightLine4(sa, sb, scale))

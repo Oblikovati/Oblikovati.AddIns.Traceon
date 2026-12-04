@@ -4,6 +4,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 
 	"oblikovati.org/api/wire"
 	"oblikovati.org/traceon/core/geom2d"
@@ -110,34 +111,51 @@ func insideArcs(seq []geom2d.Point2) [][]geom2d.Point2 {
 	n := len(seq)
 	var arcs [][]geom2d.Point2
 	var cur []geom2d.Point2
+	pushPoint := func(p geom2d.Point2) {
+		if len(cur) > 0 && samePoint(cur[len(cur)-1], p) {
+			return
+		}
+		cur = append(cur, p)
+	}
 	for i := 0; i < n; i++ {
 		a, b := seq[i], seq[(i+1)%n]
 		inA, inB := a[0] >= -axisFoldEps, b[0] >= -axisFoldEps
 		switch {
 		case inA && inB:
 			if len(cur) == 0 {
-				cur = append(cur, clampAxisPoint(a))
+				pushPoint(clampAxisPoint(a))
 			}
-			cur = append(cur, clampAxisPoint(b))
+			pushPoint(clampAxisPoint(b))
 		case inA && !inB: // leaving the near side: close the arc on the axis
 			if len(cur) == 0 {
-				cur = append(cur, clampAxisPoint(a))
+				pushPoint(clampAxisPoint(a))
 			}
-			cur = append(cur, axisCrossing(a, b))
+			pushPoint(axisCrossing(a, b))
 			arcs = appendArc(arcs, cur)
 			cur = nil
 		case !inA && inB: // entering the near side: open a fresh arc on the axis
-			cur = append(cur[:0], axisCrossing(a, b))
-			cur = append(cur, clampAxisPoint(b))
+			cur = cur[:0]
+			pushPoint(axisCrossing(a, b))
+			pushPoint(clampAxisPoint(b))
 		}
 	}
 	return appendArc(arcs, cur)
 }
 
 // axisCrossing returns the (r = 0, z) point where segment a→b crosses x = 0, by linear
-// interpolation. Callers guarantee a and b straddle the axis, so a[0] − b[0] is non-zero.
+// interpolation. Clamps t into [0, 1] so points within -axisFoldEps of the axis never
+// extrapolate backward outside the segment.
 func axisCrossing(a, b geom2d.Point2) geom2d.Point2 {
-	t := a[0] / (a[0] - b[0])
+	denom := a[0] - b[0]
+	if math.Abs(denom) < 1e-15 {
+		return geom2d.Point2{0, a[1]}
+	}
+	t := a[0] / denom
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
 	return geom2d.Point2{0, a[1] + (b[1]-a[1])*t}
 }
 

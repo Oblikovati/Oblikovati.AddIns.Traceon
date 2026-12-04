@@ -97,17 +97,25 @@ func TraceParticle(position, velocity geom3d.Vec3, chargeOverMass float64, field
 		y[i+3] = velocity[i]
 	}
 	speed := geom3d.Norm3D(y[3], y[4], y[5])
-	hmax := tracingStepMax / speed
-	h := hmax
-
 	times := []float64{0}
 	states := []State{y}
+	if math.IsNaN(speed) || math.IsInf(speed, 0) || atol <= 0 || math.IsNaN(atol) {
+		return times, states
+	}
+	hmax := 1e-9
+	if speed > 0 {
+		hmax = tracingStepMax / speed
+	}
+	h := hmax
 
 	inBounds := func(s State) bool {
 		return bounds[0][0] <= s[0] && s[0] <= bounds[0][1] &&
 			bounds[1][0] <= s[1] && s[1] <= bounds[1][1] &&
 			bounds[2][0] <= s[2] && s[2] <= bounds[2][1]
 	}
+
+	const maxConsecutiveRejects = 1000
+	rejected := 0
 
 	for inBounds(y) {
 		var ks, ys [6]State
@@ -122,6 +130,9 @@ func TraceParticle(position, velocity geom3d.Vec3, chargeOverMass float64, field
 			for j := 0; j < 6; j++ {
 				e += rkCT[j] * ks[j][i]
 			}
+			if math.IsNaN(e) || math.IsInf(e, 0) {
+				return times, states
+			}
 			if math.Abs(e) > maxPosErr {
 				maxPosErr = math.Abs(e)
 			}
@@ -131,11 +142,17 @@ func TraceParticle(position, velocity geom3d.Vec3, chargeOverMass float64, field
 			for j := 0; j < 6; j++ {
 				e += rkCT[j] * ks[j][i]
 			}
+			if math.IsNaN(e) || math.IsInf(e, 0) {
+				return times, states
+			}
 			if math.Abs(e) > maxVelErr {
 				maxVelErr = math.Abs(e)
 			}
 		}
 		errEst := maxPosErr + h*maxVelErr
+		if math.IsNaN(errEst) || math.IsInf(errEst, 0) {
+			return times, states
+		}
 
 		if errEst <= atol {
 			for i := 0; i < 6; i++ {
@@ -144,7 +161,13 @@ func TraceParticle(position, velocity geom3d.Vec3, chargeOverMass float64, field
 			}
 			times = append(times, times[len(times)-1]+h)
 			states = append(states, y)
+			rejected = 0
 			if len(states) == TracingBlockSize {
+				return times, states
+			}
+		} else {
+			rejected++
+			if rejected >= maxConsecutiveRejects {
 				return times, states
 			}
 		}
@@ -152,6 +175,9 @@ func TraceParticle(position, velocity geom3d.Vec3, chargeOverMass float64, field
 		// a constant field — atol/errEst is +Inf and math.Min(..., hmax) returns hmax, exactly
 		// as the C's fmin does.
 		h = math.Min(0.9*h*math.Pow(atol/errEst, 0.2), hmax)
+		if !(h > 0) {
+			return times, states
+		}
 	}
 	return times, states
 }

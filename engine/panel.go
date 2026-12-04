@@ -67,7 +67,9 @@ func (e *Engine) applyPanelEdit(controlID, value string) {
 	case "voltage":
 		e.params.voltage = simNum(value, e.params.voltage)
 	case "energy":
-		e.params.energyEV = simNum(value, e.params.energyEV)
+		if v := simNum(value, e.params.energyEV); v > 0 {
+			e.params.energyEV = v
+		}
 	case "rays":
 		if n := int(simNum(value, float64(e.params.numRays))); n > 0 {
 			e.params.numRays = n
@@ -77,7 +79,9 @@ func (e *Engine) applyPanelEdit(controlID, value string) {
 	case "magnetisation":
 		e.params.magnetisation = simNum(value, e.params.magnetisation)
 	case "permeability":
-		e.params.permeability = simNum(value, e.params.permeability)
+		if v := simNum(value, e.params.permeability); v > 1 {
+			e.params.permeability = v
+		}
 	case "fast_trace":
 		e.params.fastTrace = simNum(value, 0) != 0
 	case "lens":
@@ -108,6 +112,9 @@ func (e *Engine) applyPanelEdit(controlID, value string) {
 		e.params.sweepStop = simNum(value, e.params.sweepStop)
 	case "sweep_steps":
 		if n := int(simNum(value, float64(e.params.sweepSteps))); n >= minSweepSteps {
+			if n > maxSweepSteps {
+				n = maxSweepSteps
+			}
 			e.params.sweepSteps = n
 		}
 	}
