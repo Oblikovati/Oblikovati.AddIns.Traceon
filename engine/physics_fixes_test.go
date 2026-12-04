@@ -305,18 +305,18 @@ func TestBEMCacheHitAndInvalidation(t *testing.T) {
 	}
 }
 
-func TestSweepBoxForExtentScalesWithModel(t *testing.T) {
-	// Large 20 cm model sitting at z in [10, 30] cm.
-	box := sweepBoxForExtent(5, 10, 30)
-	if box.x1 >= 0 || box.x0 >= box.x1 {
-		t.Fatalf("expected plot box in x < 0, got [%g, %g]", box.x0, box.x1)
+func TestSweepPlotSpecAxisBoundsAndEmptyFocus(t *testing.T) {
+	cfg := sweepConfig{param: "gap", unit: "mm", start: 12, stop: 4, steps: 3}
+	unfocused := []sweepPoint{
+		{value: 12, focusZ: math.NaN()},
+		{value: 8, focusZ: math.Inf(1)},
 	}
-	if math.Abs((box.z1-box.z0)-20) > 1e-9 || box.z0 != 10 {
-		t.Fatalf("expected plot box z in [10, 30], got [%g, %g]", box.z0, box.z1)
+	spec := buildSweepPlotSpec(cfg, unfocused)
+	if spec.XAxis.Min == nil || spec.XAxis.Max == nil || *spec.XAxis.Min != 4 || *spec.XAxis.Max != 12 {
+		t.Fatalf("expected ordered XAxis bounds [4, 12], got %+v", spec.XAxis)
 	}
-	// Invalid extent falls back to default sweepBox().
-	if fb := sweepBoxForExtent(0, math.Inf(1), math.Inf(-1)); fb != sweepBox() {
-		t.Fatalf("invalid extent fallback = %+v, want %+v", fb, sweepBox())
+	if len(spec.Series) != 0 {
+		t.Fatalf("expected empty series when beam never focused, got %+v", spec.Series)
 	}
 }
 

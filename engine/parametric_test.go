@@ -4,6 +4,7 @@ package engine
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -157,7 +158,10 @@ func TestNotifyEinzelCommandRunsParametric(t *testing.T) {
 		e.mu.Lock()
 		done := !e.running && e.params.lens == lensEinzel
 		e.mu.Unlock()
-		if done && len(h.lastGraph.Nodes) > 0 {
+		h.mu.Lock()
+		hasNodes := len(h.lastGraph.Nodes) > 0
+		h.mu.Unlock()
+		if done && hasNodes {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -165,31 +169,35 @@ func TestNotifyEinzelCommandRunsParametric(t *testing.T) {
 	if e.params.lens != lensEinzel {
 		t.Errorf("lens = %q, want einzel after the command", e.params.lens)
 	}
-	if len(h.lastGraph.Nodes) == 0 {
+	h.mu.Lock()
+	graphCount := len(h.lastGraph.Nodes)
+	h.mu.Unlock()
+	if graphCount == 0 {
 		t.Error("einzel command did not push a study overlay")
 	}
 	if h.sawCall(wire.MethodBodyList) {
-		t.Errorf("parametric command listed host bodies; calls = %v", h.calls)
+		t.Errorf("parametric command listed host bodies")
 	}
 }
 
-// TestApplyPanelEditLens checks the lens-definition controls write through to study params.
+// TestApplyPanelEditLens checks the lens-definition controls (in mm, plus explicit cm/m) write
+// through to internal study params (in cm).
 func TestApplyPanelEditLens(t *testing.T) {
 	e := NewEngine(&fakeHost{})
-	e.applyPanelEdit("lens", "einzel")
-	e.applyPanelEdit("lens_radius", "0.4")
-	e.applyPanelEdit("lens_thickness", "0.6")
-	e.applyPanelEdit("lens_spacing", "0.7")
+	e.applyPanelEdit("lens", "Einzel Lens")
+	e.applyPanelEdit("lens_radius", "4 mm")
+	e.applyPanelEdit("lens_thickness", "6")
+	e.applyPanelEdit("lens_spacing", "0.7 cm")
 
 	if e.params.lens != lensEinzel {
 		t.Errorf("lens = %q, want einzel", e.params.lens)
 	}
-	if e.params.lensRadius != 0.4 || e.params.lensThickness != 0.6 || e.params.lensSpacing != 0.7 {
+	if math.Abs(e.params.lensRadius-0.4) > 1e-12 || math.Abs(e.params.lensThickness-0.6) > 1e-12 || math.Abs(e.params.lensSpacing-0.7) > 1e-12 {
 		t.Errorf("dims = (%g, %g, %g), want (0.4, 0.6, 0.7)", e.params.lensRadius, e.params.lensThickness, e.params.lensSpacing)
 	}
 	// A non-positive dimension is rejected (keeps the prior value).
 	e.applyPanelEdit("lens_radius", "0")
-	if e.params.lensRadius != 0.4 {
+	if math.Abs(e.params.lensRadius-0.4) > 1e-12 {
 		t.Errorf("lensRadius after invalid edit = %g, want 0.4", e.params.lensRadius)
 	}
 }

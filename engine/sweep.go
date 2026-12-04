@@ -10,11 +10,6 @@ import (
 	"oblikovati.org/api/wire"
 )
 
-// sweepClientID is the client-graphics group holding the focus-vs-parameter plot. It is separate
-// from the study overlay (graphicsClientID) so a sweep leaves the last study's field + trajectories
-// in place and adds its plot alongside, and re-running the sweep replaces only the plot.
-const sweepClientID = "com.oblikovati.traceon.sweep"
-
 // minSweepSteps / maxSweepSteps bound a sweep: at least two samples define a curve, and the upper
 // cap keeps an interactive sweep (each step recomputes the model and solves a BEM matrix) bounded.
 const (

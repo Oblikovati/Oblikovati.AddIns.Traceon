@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Run Parameter Sweep">
+  <title>Run Parameter Sweep</title>
+  <desc>Sweep lens excitation voltage and plot focal length vs voltage in dockable 2D chart.</desc>
+  <g id="layer-body">
+    <rect x="4" y="5" width="24" height="22" rx="2.2" class="f-icon-void-side s-icon-body-stroke" fill="#3A404F" stroke="#181B22" stroke-width="1.2"/>
+  </g>
+  <g id="layer-accent">
+    <path d="M7.5,22.5 C11,21 14,10 18.5,9.5 C21.5,9.2 23.5,13 25,15.5" fill="none" class="s-accent-selection-bright" stroke="#2DD4BF" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="11" cy="19.2" r="1.7" class="f-icon-surf-top" fill="#FDE08A"/>
+    <circle cx="18.5" cy="9.5" r="2.0" class="f-icon-mod-top" fill="#B4AAFF"/>
+    <circle cx="24.5" cy="14.8" r="1.7" class="f-icon-surf-top" fill="#FDE08A"/>
+  </g>
+</svg>
